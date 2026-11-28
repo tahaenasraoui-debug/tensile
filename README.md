@@ -13,15 +13,11 @@
 [![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-2ea44f?style=for-the-badge&logo=github)](https://tahaenasraoui-debug.github.io/tensile/)
 [![CI](https://github.com/tahaenasraoui-debug/tensile/actions/workflows/ci.yml/badge.svg)](https://github.com/tahaenasraoui-debug/tensile/actions/workflows/ci.yml)
 
-**Tensile** is a clean, readable, and production-grade reverse-mode automatic differentiation engine and deep learning framework built from scratch in **pure NumPy** (Python 3.11+), paired with an interactive **in-browser Computational Graph Inspector & 2D Neural Network Sandbox**.
-
-It provides complete algorithmic transparency into how tensors, DAG reverse-mode autodiff, broadcasting adjoint reduction, neural network layers (Linear, Conv2d, MaxPool2d, LayerNorm, Dropout), optimizers (SGD, Adam, AdamW, RMSprop), and backpropagation work under the hood.
+A reverse-mode automatic differentiation engine and deep learning library written from scratch in pure NumPy (Python 3.11+), paired with an in-browser 2D neural network sandbox and computational graph visualizer.
 
 **Live Interactive Web Sandbox:** **[https://tahaenasraoui-debug.github.io/tensile/](https://tahaenasraoui-debug.github.io/tensile/)**
 
----
-
-## Key Capabilities
+## Features
 
 ### 1. Interactive In-Browser Sandbox
 - **Zero dependencies:** Runs natively in any modern web browser via vanilla JavaScript and HTML5 Canvas.
@@ -30,7 +26,7 @@ It provides complete algorithmic transparency into how tensors, DAG reverse-mode
 - **Interactive canvas point painting:** Click anywhere on the decision surface to inject custom data points (normal click for Class A, Shift-click for Class B).
 - **Feature transformations:** Toggle polynomial and harmonic features ($X_1, X_2, X_1^2, X_2^2, X_1 X_2, \sin X_1, \sin X_2$).
 - **Generalization tracking:** 80% Train / 20% Test split with real-time dual loss curves and test accuracy.
-- **Rich non-linear activations:** Tanh, ReLU, LeakyReLU, and Sigmoid.
+- **Activations:** Tanh, ReLU, LeakyReLU, and Sigmoid.
 - **Optimizers:** Adam and SGD with momentum, adjustable learning rate and batch size.
 - **Live visualizations & export:** Real-time decision surface contour heatmaps, connection weights, loss curves, and model weights JSON export.
 
@@ -39,11 +35,9 @@ It provides complete algorithmic transparency into how tensors, DAG reverse-mode
 - **Broadcasting Adjoint Reduction:** Exact multi-dimensional broadcast gradient alignment (`unbroadcast`).
 - **Layers & Modules:** `Linear`, `Conv2d`, `MaxPool2d`, `Flatten`, `LayerNorm`, `BatchNorm1d`, `Dropout`, `ReLU`, `LeakyReLU`, `GELU`, `Tanh`, `Sigmoid`, `Softmax`, and `Sequential`.
 - **Optimizers & Schedulers:** `SGD` (with momentum), `Adam`, `AdamW` (decoupled weight decay), `RMSprop`, `StepLR`, and `CosineAnnealingLR`.
-- **Model State Dicts:** Clean serialization and deserialization of parameters and buffers via `state_dict()` and `load_state_dict()`.
+- **Model State Dicts:** Serialization and deserialization of parameters and buffers via `state_dict()` and `load_state_dict()`.
 - **Losses:** `MSELoss` and numerically stable log-sum-exp `CrossEntropyLoss`.
 - **Data Pipeline:** `Dataset`, `TensorDataset`, and batched `DataLoader`.
-
----
 
 ## Project Structure
 
@@ -91,13 +85,11 @@ tensile/
 └── README.md
 ```
 
----
-
 ## Getting Started
 
 ### 1. In-Browser Workbench (No Installation Required)
 
-Simply open `index.html` in your browser, or spin up a quick local web server:
+Open `index.html` directly in your browser, or run a local HTTP server:
 
 ```bash
 python -m http.server 8000
@@ -128,9 +120,7 @@ uvicorn visualizer.server:app --reload
 ```
 Then visit `http://127.0.0.1:8000`.
 
----
-
-## Running Verification Tests
+## Tests
 
 ### 1. Finite-Difference Numerical Gradient Checks (`< 1e-5` Relative Error)
 Verifies analytical `.backward()` gradients against central finite differences:
@@ -152,9 +142,7 @@ ruff check .
 PYTHONPATH=. pytest tests/ -v
 ```
 
----
-
-## Core Architecture Highlights
+## Implementation Notes
 
 - **Reverse-Mode Autograd (`Tensor`):** Tracks dynamic computational graphs via `_prev` / `_parents` pointers and executes iterative post-order topological sorting during `.backward()` so deep graphs avoid Python recursion limits.
 - **Broadcasting Invariance (`unbroadcast`):** Automatically contracts prepended higher-rank dimensions and sums across singleton broadcast axes (`keepdims=True`) so gradient shapes strictly match operand shapes across elementwise ops and N-D batched `matmul`.
@@ -162,8 +150,6 @@ PYTHONPATH=. pytest tests/ -v
   $$\mathcal{L} = \frac{1}{N} \sum_{i=1}^N \left( \log \sum_{j} e^{z_{i, j} - m_i} + m_i - z_{i, y_i} \right)$$
   with exact $\frac{1}{N}(\text{softmax}(Z) - Y)$ backward propagation.
 - **DAG Serialization (`to_graph_dict`):** Exports node IDs, operator labels, tensor shapes, forward value summaries (`min`, `max`, L2 `norm`), gradient norms, and reverse topological playback steps directly to JSON.
-
----
 
 ## Contributing
 
@@ -184,6 +170,6 @@ Keep the core autograd engine pure NumPy (PyTorch is used only for parity tests)
 
 When reporting bugs, please include steps to reproduce, expected vs. actual behavior, and your environment details (OS and Python version).
 
----
+## License
 
-<p align="center">Built to make the math visible.</p>
+MIT — see [LICENSE](LICENSE).
