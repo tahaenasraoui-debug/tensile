@@ -163,4 +163,27 @@ PYTHONPATH=. pytest tests/ -v
   with exact $\frac{1}{N}(\text{softmax}(Z) - Y)$ backward propagation.
 - **DAG Serialization (`to_graph_dict`):** Exports node IDs, operator labels, tensor shapes, forward value summaries (`min`, `max`, L2 `norm`), gradient norms, and reverse topological playback steps directly to JSON.
 
+---
+
+## Contributing
+
+Contributions, bug reports, and feature suggestions are welcome. For larger changes or new features, please open an issue first to discuss the approach before writing code.
+
+1. Fork the repository and create a branch from `main` (e.g., `git checkout -b fix/short-description` or `feat/short-description`).
+2. Keep pull requests focused on a single change and follow the existing code style.
+3. Run the local checks before opening a PR:
+
+   ```bash
+   ruff check .
+   PYTHONPATH=. pytest tests/ -v
+   ```
+
+4. Open a Pull Request describing what changed and why (link any related issue).
+
+Keep the core autograd engine pure NumPy (PyTorch is used only for parity tests).
+
+When reporting bugs, please include steps to reproduce, expected vs. actual behavior, and your environment details (OS and Python version).
+
+---
+
 <p align="center">Built to make the math visible.</p>
