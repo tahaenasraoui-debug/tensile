@@ -1,4 +1,4 @@
-// app.js — 3Blue1Brown / Manim Edition Visual Autograd & NumberPlane Renderer
+// app.js - 3Blue1Brown / Manim Edition Visual Autograd & NumberPlane Renderer
 (() => {
   const bCanvas = document.getElementById("boundaryCanvas");
   const bCtx = bCanvas.getContext("2d");
