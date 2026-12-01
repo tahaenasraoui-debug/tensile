@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tensile — 3Blue1Brown / Manim Edition Autograd Engine</title>
+  <title>Tensile - 3Blue1Brown / Manim Edition Autograd Engine</title>
   <!-- KaTeX for crisp LaTeX Computer Modern Mathematical Typography -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=CMU+Serif:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
       /* Official 3b1b / Manim Color Palette */
@@ -37,11 +37,16 @@
     body {
       background-color: var(--manim-bg);
       color: var(--manim-white);
-      font-family: 'Inter', -apple-system, sans-serif;
-      min-height: 100vh;
+      font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+      min-height: 100dvh;
       display: flex;
       flex-direction: column;
       overflow-x: hidden;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--manim-blue);
+      outline-offset: 2px;
     }
 
     /* Top Manim Scene Header */
@@ -67,7 +72,6 @@
       height: 28px;
       border-radius: 50%;
       background: radial-gradient(circle at 35% 35%, var(--manim-blue) 0%, var(--manim-blue-dark) 55%, #000 100%);
-      box-shadow: 0 0 14px rgba(88, 196, 221, 0.55);
       border: 1.5px solid var(--manim-blue);
     }
 
@@ -132,7 +136,7 @@
     }
 
     button {
-      font-family: 'Inter', sans-serif;
+      font-family: 'IBM Plex Sans', sans-serif;
       font-size: 0.8rem;
       font-weight: 500;
       padding: 7px 14px;
@@ -141,12 +145,14 @@
       background: #111622;
       color: var(--manim-white);
       cursor: pointer;
-      transition: all 0.18s ease;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
     }
 
-    button:hover {
-      border-color: var(--manim-blue);
-      box-shadow: 0 0 10px rgba(88, 196, 221, 0.25);
+    @media (hover: hover) and (pointer: fine) {
+      button:hover {
+        border-color: var(--manim-blue);
+        background: #161d2e;
+      }
     }
 
     button.btn-step {
@@ -165,7 +171,6 @@
       background: rgba(255, 255, 0, 0.18);
       border-color: var(--manim-yellow);
       color: var(--manim-yellow);
-      box-shadow: 0 0 14px rgba(255, 255, 0, 0.3);
     }
 
     button.btn-reset {
@@ -357,7 +362,7 @@
       height: 16px;
       border-radius: 50%;
       background: var(--manim-yellow);
-      box-shadow: 0 0 12px var(--manim-yellow);
+      border: 2px solid var(--manim-panel);
       cursor: pointer;
     }
 
@@ -372,6 +377,13 @@
 
     @media (max-width: 1080px) {
       main { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
@@ -457,7 +469,7 @@
       <div class="stage-header">
         <div class="stage-title">
           <span style="color: var(--manim-blue);">&#9673;</span>
-          <span>mathbb{R}&sup2; Decision Manifold &amp; NumberPlane</span>
+          <span>R&sup2; Decision Manifold &amp; NumberPlane</span>
         </div>
         <span class="stage-subtitle">P(y=1 | x) Contour Field</span>
       </div>

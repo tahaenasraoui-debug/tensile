@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f3f1eb">
+  <meta name="theme-color" content="#f8fafc">
   <meta name="description" content="Tensile is an interactive neural network workbench and pure-NumPy autograd engine.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Tensile — Neural Network Workbench & Autograd Engine">
+  <meta property="og:title" content="Tensile - Neural Network Workbench & Autograd Engine">
   <meta property="og:description" content="An open deep learning workbench. Experiment with non-linear datasets, train models, inspect decision boundaries, and study backprop.">
   <meta property="og:image" content="https://tahaenasraoui-debug.github.io/tensile/assets/tensile-banner.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://tahaenasraoui-debug.github.io/tensile/assets/tensile-banner.jpg">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <title>Tensile — Neural Network Workbench</title>
+  <title>Tensile - Neural Network Workbench</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -38,10 +38,9 @@
   <main id="top">
     <section class="hero wrap">
       <div class="hero-copy">
-        <div class="eyebrow"><span class="eyebrow-dot"></span> AN INTERACTIVE NEURAL NETWORK LAB</div>
         <h1>Make the model<br>make <em>sense.</em></h1>
         <p class="hero-description">A deep learning workbench opened up. Add hidden layers, transform input coordinates, train in real time, and inspect how decision surfaces curve.</p>
-        <a class="hero-cta" href="#lab">Open the workbench <span>↓</span></a>
+        <a class="hero-cta" href="#lab">Open the workbench <span aria-hidden="true">&#8595;</span></a>
       </div>
       <div class="hero-visual" aria-label="Illustration of a neural network connecting input, hidden and output layers">
         <div class="visual-topline"><span>MODEL / 001</span><span class="live-indicator"><i></i> LIVE SYSTEM</span></div>
@@ -55,16 +54,16 @@
           <g class="net-output"><circle cx="474" cy="140" r="17"/></g>
           <g class="net-labels"><text x="76" y="264">INPUT</text><text x="246" y="286">HIDDEN LAYERS</text><text x="474" y="185">OUTPUT</text></g>
         </svg>
-        <div class="visual-foot"><span id="hero-arch-meta">2 → 6 → 1</span><span>FORWARD PASS <b>↗</b></span></div>
+        <div class="visual-foot"><span id="hero-arch-meta">2 -&gt; 6 -&gt; 1</span><span>FORWARD PASS</span></div>
         <div class="visual-index">01<span>/</span>03</div>
       </div>
-      <div class="hero-bottomline"><span>NO PRE-RECORDED ANIMATIONS</span><span>EVERY UPDATE IS COMPUTED IN YOUR BROWSER</span><span>BUILT FOR CURIOSITY <b>✳</b></span></div>
+      <div class="hero-bottomline"><span>NO PRE-RECORDED ANIMATIONS</span><span>EVERY UPDATE COMPUTED IN BROWSER</span><span>PURE NUMPY + JS WORKBENCH</span></div>
     </section>
 
     <section class="workbench-section" id="lab">
       <div class="section-heading wrap">
-        <div><div class="eyebrow section-kicker">01 / THE WORKBENCH</div><h2>Give it a problem.</h2></div>
-        <p>Adjust layers, features & optimizer.<br>Press train to inspect learning.</p>
+        <div><h2>Give it a problem.</h2></div>
+        <p>Adjust layers, features &amp; optimizer. <br>Press train to inspect learning.</p>
       </div>
 
       <div class="workbench wrap">
@@ -183,12 +182,12 @@
               <div class="surface-overlay">
                 <span class="overlay-key key-a"></span> CLASS A
                 <span class="overlay-key key-b"></span> CLASS B
-                <span style="margin-left: 8px; opacity: 0.6;">· Click to paint (Shift=B)</span>
+                <span class="overlay-hint">Click to paint (Shift=B)</span>
               </div>
             </div>
             <div class="surface-footer">
               <span id="surface-caption">XOR · 320 examples (256 Train / 64 Test)</span>
-              <span>TEST ACCURACY <b id="confidence">—</b></span>
+              <span>TEST ACCURACY <b id="confidence">--</b></span>
             </div>
           </section>
 
@@ -198,9 +197,18 @@
               <div><h3>Training loop</h3><p id="training-message">The network is initialized and ready to train.</p></div>
             </div>
             <div class="training-actions">
-              <button class="button button-primary" id="train"><span class="play-icon">▶</span><span id="train-label">Start training</span></button>
-              <button class="button button-secondary" id="step" title="Train for one epoch">+1 epoch</button>
-              <button class="button button-quiet" id="reset" title="Reset model weights">↺ Reset</button>
+              <button type="button" class="button button-primary" id="train" data-running="false">
+                <svg class="play-icon" viewBox="0 0 12 12" aria-hidden="true">
+                  <polygon class="icon-play" points="2,1 11,6 2,11" fill="currentColor"></polygon>
+                  <g class="icon-pause" fill="currentColor">
+                    <rect x="2" y="1.5" width="3" height="9"></rect>
+                    <rect x="7" y="1.5" width="3" height="9"></rect>
+                  </g>
+                </svg>
+                <span id="train-label">Start training</span>
+              </button>
+              <button type="button" class="button button-secondary" id="step" title="Train for one epoch">+1 epoch</button>
+              <button type="button" class="button button-quiet" id="reset" title="Reset model weights">Reset</button>
             </div>
           </section>
 
@@ -225,9 +233,9 @@
 
         <aside class="inspector-column">
           <section class="network-panel panel">
-            <div class="panel-heading">
+              <div class="panel-heading">
               <div><span class="panel-number">D</span><h3>Architecture</h3></div>
-              <span class="tiny-label" id="architecture-label">2–6–1</span>
+              <span class="tiny-label" id="architecture-label">2-6-1</span>
             </div>
             <canvas id="network" aria-label="Diagram of neural network layers and connection weights"></canvas>
             <div class="network-legend">
@@ -238,13 +246,18 @@
               <span>PARAMETERS</span>
               <strong id="parameters">25</strong>
             </div>
-            <button type="button" class="export-button" id="export-weights">📥 Export Weights (JSON)</button>
+            <button type="button" class="export-button" id="export-weights">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2v8m0 0-3-3m3 3 3-3M2.5 11.5v1.8A1.2 1.2 0 0 0 3.7 14.5h8.6a1.2 1.2 0 0 0 1.2-1.2v-1.8" />
+              </svg>
+              <span>Export Weights (JSON)</span>
+            </button>
           </section>
 
           <section class="loss-panel panel">
             <div class="panel-heading">
               <div><span class="panel-number">E</span><h3>Learning trace</h3></div>
-              <span class="tiny-label">TRAIN (ORANGE) & TEST (TEAL)</span>
+              <span class="tiny-label">TRAIN &amp; TEST LOSS</span>
             </div>
             <canvas id="loss-chart" aria-label="Chart of train and test loss over epochs"></canvas>
             <div class="chart-footer">
@@ -255,9 +268,8 @@
           </section>
 
           <div class="insight-card">
-            <div class="insight-symbol">↗</div>
             <p class="insight-label">ARCHITECTURAL INSIGHT</p>
-            <p id="insight-text">Adding transformed features (e.g. X1², X2²) enables linear boundaries to separate non-linear circles instantly!</p>
+            <p id="insight-text">Adding transformed features (e.g. X1^2, X2^2) enables linear boundaries to separate non-linear circles instantly.</p>
           </div>
         </aside>
       </div>
@@ -265,7 +277,6 @@
 
     <section class="under-hood wrap" id="under-the-hood">
       <div class="under-intro">
-        <div class="eyebrow section-kicker">02 / UNDER THE HOOD</div>
         <h2>Not a movie.<br><em>A working model.</em></h2>
         <p>There are no pre-rendered frames here. Tensile computes the forward pass, analytical backpropagation, and weight updates in JavaScript, then draws the decision contour in real time.</p>
       </div>

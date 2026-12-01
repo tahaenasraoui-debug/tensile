@@ -400,10 +400,10 @@
         const prob = forward(x, y);
         const idx = (py * res + px) * 4;
 
-        // Class A: teal (#347f79), Class B: orange (#f15c3d)
-        let r = Math.round(52 + (241 - 52) * prob);
-        let g = Math.round(127 + (92 - 127) * prob);
-        let b = Math.round(121 + (61 - 121) * prob);
+        // Class A: teal (#0f766e), Class B: orange (#b93815)
+        let r = Math.round(15 + (185 - 15) * prob);
+        let g = Math.round(118 + (56 - 118) * prob);
+        let b = Math.round(110 + (21 - 110) * prob);
 
         // Highlight the 0.5 decision boundary
         if (Math.abs(prob - 0.5) < 0.03) {
@@ -431,12 +431,12 @@
       const py = ((1 - p.y) / 2) * h;
       ctx.beginPath();
       ctx.arc(px, py, isTest ? 4.5 : 3.8, 0, Math.PI * 2);
-      ctx.fillStyle = p.label === 1 ? '#fbfaf6' : '#142a27';
-      ctx.strokeStyle = p.label === 1 ? '#f15c3d' : '#347f79';
+      ctx.fillStyle = p.label === 1 ? '#ffffff' : '#111827';
+      ctx.strokeStyle = p.label === 1 ? '#b93815' : '#0f766e';
       ctx.lineWidth = isTest ? 2.0 : 1.2;
 
       if (!isTest) {
-        ctx.fillStyle = p.label === 1 ? '#f15c3d' : '#347f79';
+        ctx.fillStyle = p.label === 1 ? '#b93815' : '#0f766e';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
@@ -484,7 +484,7 @@
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.strokeStyle = val >= 0 ? 'rgba(241,92,61,0.48)' : 'rgba(52,127,121,0.48)';
+          ctx.strokeStyle = val >= 0 ? 'rgba(185,56,21,0.52)' : 'rgba(15,118,110,0.52)';
           ctx.lineWidth = 0.5 + Math.min(2.2, Math.abs(val) * 0.5);
           ctx.stroke();
         }
@@ -496,22 +496,22 @@
       layer.forEach(p => {
         ctx.beginPath();
         ctx.arc(p.x, p.y, l === 0 || l === layerCount - 1 ? 5.8 : 5.0, 0, Math.PI * 2);
-        ctx.fillStyle = l === layerCount - 1 ? '#fdf0ec' : l === 0 ? '#f0f3ee' : '#ffffff';
+        ctx.fillStyle = l === layerCount - 1 ? '#fef2ed' : l === 0 ? '#e6f3f1' : '#ffffff';
         ctx.fill();
-        ctx.strokeStyle = l === layerCount - 1 ? '#f15c3d' : l === 0 ? '#347f79' : '#a2a79d';
+        ctx.strokeStyle = l === layerCount - 1 ? '#b93815' : l === 0 ? '#0f766e' : '#64748b';
         ctx.lineWidth = 1.3;
         ctx.stroke();
       });
 
       if (model.sizes[l] > layer.length) {
         const last = layer[layer.length - 1];
-        ctx.fillStyle = '#999e94';
+        ctx.fillStyle = '#475569';
         ctx.font = '8px DM Mono, monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`+${model.sizes[l] - layer.length}`, last.x, Math.min(h - 10, last.y + 16));
       }
 
-      ctx.fillStyle = '#8f948a';
+      ctx.fillStyle = '#475569';
       ctx.font = '8px DM Mono, monospace';
       ctx.textAlign = 'center';
       const labelText = l === 0 ? 'INPUT' : l === layerCount - 1 ? 'OUTPUT' : `H${l}`;
@@ -531,13 +531,13 @@
       ctx.beginPath();
       ctx.moveTo(left, y);
       ctx.lineTo(w - right, y);
-      ctx.strokeStyle = '#eae7df';
+      ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
     if (trainHistory.length < 2) {
-      ctx.fillStyle = '#a3a69d';
+      ctx.fillStyle = '#475569';
       ctx.font = '9px DM Mono, monospace';
       ctx.textAlign = 'center';
       ctx.fillText('LOSS TRACE WILL APPEAR HERE', w / 2, h / 2 + 3);
@@ -565,27 +565,43 @@
     }
 
     // Plot test loss (teal dashed) and train loss (orange solid)
-    plotCurve(testHistory, '#347f79', true);
-    plotCurve(trainHistory, '#f15c3d', false);
+    plotCurve(testHistory, '#0f766e', true);
+    plotCurve(trainHistory, '#b93815', false);
 
     const latestTrain = trainHistory[trainHistory.length - 1];
     const latestTest = testHistory[testHistory.length - 1];
     ui.chartCurrent.textContent = `TRAIN: ${latestTrain.toFixed(3)} | TEST: ${latestTest.toFixed(3)}`;
   }
 
+  function setDualMetric(el, primary, secondary) {
+    el.textContent = `${primary} `;
+    const em = document.createElement('em');
+    em.textContent = `/ ${secondary}`;
+    el.appendChild(em);
+  }
+
+  function setStatusText(el, label) {
+    const dot = document.createElement('i');
+    el.replaceChildren(dot, document.createTextNode(` ${label}`));
+  }
+
   function updateMetricsUI(trainMetrics, testMetrics) {
     ui.epoch.textContent = String(epoch).padStart(4, '0');
-    ui.loss.innerHTML = `${trainMetrics.loss.toFixed(3)} <em>/ ${testMetrics.loss.toFixed(3)}</em>`;
-    ui.accuracy.innerHTML = `${(trainMetrics.accuracy * 100).toFixed(1)}% <em>/ ${(testMetrics.accuracy * 100).toFixed(1)}%</em>`;
+    setDualMetric(ui.loss, trainMetrics.loss.toFixed(3), testMetrics.loss.toFixed(3));
+    setDualMetric(
+      ui.accuracy,
+      `${(trainMetrics.accuracy * 100).toFixed(1)}%`,
+      `${(testMetrics.accuracy * 100).toFixed(1)}%`,
+    );
     ui.confidence.textContent = `${(testMetrics.accuracy * 100).toFixed(1)}%`;
   }
 
   function updateArchitectureText() {
     if (!model) return;
-    const archString = model.sizes.join('–');
-    const heroArchString = model.sizes.join(' → ');
+    const archString = model.sizes.join('-');
+    const heroArchString = model.sizes.join(' -> ');
     ui.architectureLabel.textContent = archString;
-    if (ui.heroArchMeta) ui.heroArchMeta.innerHTML = heroArchString;
+    if (ui.heroArchMeta) ui.heroArchMeta.textContent = heroArchString;
 
     let paramCount = 0;
     for (let l = 0; l < model.weights.length; l++) {
@@ -613,18 +629,17 @@
 
   function setTrainingState(running) {
     isTraining = running;
+    ui.train.dataset.running = running ? 'true' : 'false';
     if (running) {
       ui.status.classList.add('running');
-      ui.status.innerHTML = '<i></i> TRAINING';
+      setStatusText(ui.status, 'TRAINING');
       ui.trainLabel.textContent = 'Pause';
-      ui.train.querySelector('.play-icon').textContent = '❚❚';
       ui.trainingMessage.textContent = 'Optimizer is updating parameters in real time.';
       animate();
     } else {
       ui.status.classList.remove('running');
-      ui.status.innerHTML = '<i></i> PAUSED';
+      setStatusText(ui.status, 'PAUSED');
       ui.trainLabel.textContent = 'Start training';
-      ui.train.querySelector('.play-icon').textContent = '▶';
       ui.trainingMessage.textContent = 'Paused. Resume or step through epochs.';
       if (animationId) cancelAnimationFrame(animationId);
     }
@@ -740,7 +755,7 @@
     ui.canvasProbe.style.display = 'block';
     ui.canvasProbe.style.left = `${Math.min(rect.width - 160, e.clientX - rect.left + 14)}px`;
     ui.canvasProbe.style.top = `${e.clientY - rect.top}px`;
-    ui.canvasProbe.innerHTML = `(x: ${x >= 0 ? '+' : ''}${x.toFixed(2)}, y: ${y >= 0 ? '+' : ''}${y.toFixed(2)}) · P(B): <b>${(prob * 100).toFixed(1)}%</b>`;
+    ui.canvasProbe.textContent = `(x: ${x >= 0 ? '+' : ''}${x.toFixed(2)}, y: ${y >= 0 ? '+' : ''}${y.toFixed(2)}) · P(B): ${(prob * 100).toFixed(1)}%`;
   });
 
   ui.surface.addEventListener('mouseleave', () => {
