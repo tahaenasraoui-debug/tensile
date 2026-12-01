@@ -75,7 +75,7 @@ a { color: inherit; text-decoration: none; }
 .tiny-label { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
 .control-group { padding: 15px 0 2px; }
 .control-group label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
-.control-group select { width: 100%; height: 38px; padding: 0 30px 0 10px; border: 1px solid var(--line); background: var(--white); border-radius: 4px; color: var(--ink); font-size: 13px; outline: none; appearance: none; background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23475569' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; }
+.control-group select { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--line); background: var(--white); border-radius: 4px; color: var(--ink); font-size: 13px; outline: none; }
 .control-group select:focus, button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .control-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .control-divider { height: 1px; background: #e2e8f0; margin-top: 15px; }
@@ -220,7 +220,8 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   .hero { padding-top: 40px; }
   .hero h1 { font-size: 46px; }
   .hero-description { font-size: 14px; }
-  .hero-visual { height: 235px; padding: 16px; }
+  .hero-visual { height: 245px; padding: 16px; }
+  .hero-network { inset: 28px 8px 40px; height: calc(100% - 68px); }
   .visual-foot { left: 16px; right: 16px; bottom: 14px; }
   .hero-bottomline { bottom: 20px; font-size: 12px; letter-spacing: .02em; flex-wrap: wrap; gap: 6px; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
