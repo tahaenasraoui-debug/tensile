@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/tensile-banner.jpg" alt="Tensile — A neural network playground" width="100%">
+  <img src="assets/tensile-banner.jpg" alt="Tensile: A neural network playground" width="100%">
 </p>
 
 <p align="center">
@@ -8,14 +8,22 @@
   <a href="https://github.com/tahaenasraoui-debug/tensile">Source Code</a>
 </p>
 
-# Tensile — Neural Network Workbench & Autograd Engine
+# Tensile: Neural Network Workbench & Autograd Engine
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-2ea44f?style=for-the-badge&logo=github)](https://tahaenasraoui-debug.github.io/tensile/)
 [![CI](https://github.com/tahaenasraoui-debug/tensile/actions/workflows/ci.yml/badge.svg)](https://github.com/tahaenasraoui-debug/tensile/actions/workflows/ci.yml)
 
+![Tensile Workbench Demo](docs/assets/demo.gif)
+
 A reverse-mode automatic differentiation engine and deep learning library written from scratch in pure NumPy (Python 3.11+), paired with an in-browser 2D neural network sandbox and computational graph visualizer.
 
 **Live Interactive Web Sandbox:** **[https://tahaenasraoui-debug.github.io/tensile/](https://tahaenasraoui-debug.github.io/tensile/)**
+
+## Screenshots
+
+| Desktop (`1440x900`) | Mobile (`390x844`) |
+| :---: | :---: |
+| ![Tensile Desktop Workbench](docs/assets/desktop.png) | ![Tensile Mobile Workbench](docs/assets/mobile.png) |
 
 ## Features
 
@@ -172,4 +180,4 @@ When reporting bugs, please include steps to reproduce, expected vs. actual beha
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE).
