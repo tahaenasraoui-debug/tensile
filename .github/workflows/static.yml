@@ -32,7 +32,7 @@ jobs:
       - name: Stage static site assets
         run: |
           mkdir -p _site/assets _site/visualizer/web
-          cp index.html app.js styles.css favicon.svg _site/
+          cp index.html engine.js app.js styles.css favicon.svg _site/
           cp -r assets/. _site/assets/
           cp -r visualizer/web/. _site/visualizer/web/
       - name: Upload artifact

@@ -18,6 +18,8 @@ class Optimizer:
         if lr < 0.0:
             raise ValueError(f"Invalid learning rate: {lr}")
         self.params: list[Tensor] = list(params)
+        if not self.params:
+            raise ValueError("Optimizer got no parameters to update.")
         self.lr: float = float(lr)
 
     def zero_grad(self) -> None:
@@ -31,9 +33,7 @@ class Optimizer:
 
 
 class SGD(Optimizer):
-    """
-    Stochastic Gradient Descent optimizer with optional momentum and weight decay.
-    """
+    """Stochastic gradient descent with optional momentum and weight decay."""
 
     def __init__(
         self,
@@ -45,33 +45,24 @@ class SGD(Optimizer):
         super().__init__(params, lr=lr)
         self.momentum: float = float(momentum)
         self.weight_decay: float = float(weight_decay)
-        self.velocities: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
+        self.velocities: list[np.ndarray] = [np.zeros_like(p.data) for p in self.params]
 
     def step(self) -> None:
-        for i, p in enumerate(self.params):
-            if not p.requires_grad or p.grad is None:
+        for p, velocity in zip(self.params, self.velocities, strict=True):
+            if p.grad is None:
                 continue
-
-            g = p.grad.copy()
+            update = p.grad
             if self.weight_decay != 0.0:
-                g += self.weight_decay * p.data
-
+                update = update + self.weight_decay * p.data
             if self.momentum > 0.0:
-                self.velocities[i] = self.momentum * self.velocities[i] + g
-                update = self.velocities[i]
-            else:
-                update = g
-
+                velocity *= self.momentum
+                velocity += update
+                update = velocity
             p.data -= self.lr * update
 
 
 class Adam(Optimizer):
-    """
-    Adaptive Moment Estimation (Adam) optimizer with bias-corrected first and second
-    moment estimates.
-    """
+    """Adam (Kingma & Ba, 2014). Weight decay is added to the gradient, as in PyTorch."""
 
     def __init__(
         self,
@@ -86,41 +77,30 @@ class Adam(Optimizer):
         self.eps: float = float(eps)
         self.weight_decay: float = float(weight_decay)
         self.t: int = 0
+        self.m: list[np.ndarray] = [np.zeros_like(p.data) for p in self.params]
+        self.v: list[np.ndarray] = [np.zeros_like(p.data) for p in self.params]
 
-        self.m: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
-        self.v: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
+    def _decayed_grad(self, p: Tensor) -> np.ndarray:
+        return p.grad if self.weight_decay == 0.0 else p.grad + self.weight_decay * p.data
 
     def step(self) -> None:
         self.t += 1
-        bias_correction1 = 1.0 - (self.beta1 ** self.t)
-        bias_correction2 = 1.0 - (self.beta2 ** self.t)
+        correction1 = 1.0 - self.beta1 ** self.t
+        correction2 = 1.0 - self.beta2 ** self.t
 
-        for i, p in enumerate(self.params):
-            if not p.requires_grad or p.grad is None:
+        for p, m, v in zip(self.params, self.m, self.v, strict=True):
+            if p.grad is None:
                 continue
-
-            g = p.grad.copy()
-            if self.weight_decay != 0.0:
-                g += self.weight_decay * p.data
-
-            self.m[i] = self.beta1 * self.m[i] + (1.0 - self.beta1) * g
-            self.v[i] = self.beta2 * self.v[i] + (1.0 - self.beta2) * (g ** 2)
-
-            m_hat = self.m[i] / bias_correction1
-            v_hat = self.v[i] / bias_correction2
-
-            p.data -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+            g = self._decayed_grad(p)
+            m *= self.beta1
+            m += (1.0 - self.beta1) * g
+            v *= self.beta2
+            v += (1.0 - self.beta2) * g ** 2
+            p.data -= self.lr * (m / correction1) / (np.sqrt(v / correction2) + self.eps)
 
 
-class AdamW(Optimizer):
-    """
-    Adam with decoupled weight decay (Loshchilov & Hutter, 2017).
-    Standard in modern Transformers and deep ConvNets.
-    """
+class AdamW(Adam):
+    """Adam with weight decay applied to the weights directly (Loshchilov & Hutter, 2017)."""
 
     def __init__(
         self,
@@ -130,40 +110,11 @@ class AdamW(Optimizer):
         eps: float = 1e-8,
         weight_decay: float = 1e-2,
     ) -> None:
-        super().__init__(params, lr=lr)
-        self.beta1, self.beta2 = float(betas[0]), float(betas[1])
-        self.eps: float = float(eps)
-        self.weight_decay: float = float(weight_decay)
-        self.t: int = 0
+        super().__init__(params, lr=lr, betas=betas, eps=eps, weight_decay=weight_decay)
 
-        self.m: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
-        self.v: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
-
-    def step(self) -> None:
-        self.t += 1
-        bias_correction1 = 1.0 - (self.beta1 ** self.t)
-        bias_correction2 = 1.0 - (self.beta2 ** self.t)
-
-        for i, p in enumerate(self.params):
-            if not p.requires_grad or p.grad is None:
-                continue
-
-            # Decoupled weight decay
-            if self.weight_decay != 0.0:
-                p.data -= self.lr * self.weight_decay * p.data
-
-            g = p.grad
-            self.m[i] = self.beta1 * self.m[i] + (1.0 - self.beta1) * g
-            self.v[i] = self.beta2 * self.v[i] + (1.0 - self.beta2) * (g ** 2)
-
-            m_hat = self.m[i] / bias_correction1
-            v_hat = self.v[i] / bias_correction2
-
-            p.data -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+    def _decayed_grad(self, p: Tensor) -> np.ndarray:
+        p.data *= 1.0 - self.lr * self.weight_decay
+        return p.grad
 
 
 class RMSprop(Optimizer):
@@ -186,27 +137,19 @@ class RMSprop(Optimizer):
         self.weight_decay: float = float(weight_decay)
         self.momentum: float = float(momentum)
 
-        self.square_avg: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
-        self.momentum_buffer: list[np.ndarray] = [
-            np.zeros_like(p.data, dtype=np.float64) for p in self.params
-        ]
+        self.square_avg: list[np.ndarray] = [np.zeros_like(p.data) for p in self.params]
+        self.momentum_buffer: list[np.ndarray] = [np.zeros_like(p.data) for p in self.params]
 
     def step(self) -> None:
-        for i, p in enumerate(self.params):
-            if not p.requires_grad or p.grad is None:
+        for p, avg, buf in zip(self.params, self.square_avg, self.momentum_buffer, strict=True):
+            if p.grad is None:
                 continue
-
-            g = p.grad.copy()
-            if self.weight_decay != 0.0:
-                g += self.weight_decay * p.data
-
-            self.square_avg[i] = self.alpha * self.square_avg[i] + (1.0 - self.alpha) * (g ** 2)
-            avg = np.sqrt(self.square_avg[i]) + self.eps
-
+            g = p.grad if self.weight_decay == 0.0 else p.grad + self.weight_decay * p.data
+            avg *= self.alpha
+            avg += (1.0 - self.alpha) * g ** 2
+            update = g / (np.sqrt(avg) + self.eps)
             if self.momentum > 0.0:
-                self.momentum_buffer[i] = self.momentum * self.momentum_buffer[i] + g / avg
-                p.data -= self.lr * self.momentum_buffer[i]
-            else:
-                p.data -= self.lr * (g / avg)
+                buf *= self.momentum
+                buf += update
+                update = buf
+            p.data -= self.lr * update

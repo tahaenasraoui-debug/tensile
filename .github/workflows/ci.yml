@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.13", "3.14"]
 
     steps:
       - name: Checkout
@@ -32,10 +32,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -e ".[dev]"
+          pip install -e ".[dev,visualizer]"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Lint with Ruff
         run: ruff check .
 
       - name: Run tests
-        run: pytest tests/ -v
+        run: pytest -v
+
+      - name: Run browser engine tests
+        run: node --test tests/js/*.test.js
+
+      - name: Train on real digits
+        run: python examples/digits.py --epochs 3

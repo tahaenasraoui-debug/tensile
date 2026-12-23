@@ -12,70 +12,57 @@ from tensile.tensor import Tensor
 
 
 def mse_loss(pred: Tensor, target: Tensor | np.ndarray) -> Tensor:
-    """Computes Mean Squared Error: mean((pred - target)^2)."""
-    target_t = target if isinstance(target, Tensor) else Tensor(target, requires_grad=False)
-    diff = pred - target_t
-    return (diff ** 2).mean()
+    """Mean squared error: mean((pred - target)^2)."""
+    target_t = target if isinstance(target, Tensor) else Tensor(target)
+    if pred.shape != target_t.shape:
+        # Broadcasting (N, 1) against (N,) would average N^2 unrelated differences.
+        raise ValueError(f"Shape mismatch: pred {pred.shape} vs target {target_t.shape}.")
+    return ((pred - target_t) ** 2).mean()
+
+
+def _target_distribution(target: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Turns class indices (N,) into one-hot rows (N, C); probability targets pass through."""
+    n_samples, num_classes = shape
+    if target.shape == shape:
+        return target.astype(np.float64)
+    if target.shape != (n_samples,):
+        raise ValueError(f"Incompatible target shape {target.shape} for logits shape {shape}.")
+    indices = target.astype(np.int64)
+    if np.any(indices != target):
+        raise ValueError("Class indices must be integers.")
+    if indices.size and (indices.min() < 0 or indices.max() >= num_classes):
+        # NumPy would read a label of -1 as the last class.
+        raise ValueError(f"Class indices must be in [0, {num_classes}).")
+    one_hot = np.zeros(shape)
+    one_hot[np.arange(n_samples), indices] = 1.0
+    return one_hot
 
 
 def cross_entropy(logits: Tensor, target: Tensor | np.ndarray) -> Tensor:
     """
-    Numerically stable categorical cross-entropy loss using direct log-sum-exp:
-        L = (1 / N) * sum_i ( log(sum_j exp(z_{i,j} - m_i)) + m_i - z_{i, y_i} )
-    Backward pass computes:
-        dL/dZ = (softmax(Z) - Y) / N
-    Supports both 1D integer class indices `(N,)` and 2D one-hot/probability targets `(N, C)`.
+    Cross-entropy between logits (N, C) and either class indices (N,) or probabilities (N, C),
+    averaged over the batch. A single sample may drop the batch axis.
+
+    Works on log-probabilities computed with the log-sum-exp trick, so large logits do not
+    overflow. The gradient with respect to the logits is (softmax(logits) - target) / N.
     """
     target_arr = target.data if isinstance(target, Tensor) else np.asarray(target)
+    z = np.atleast_2d(logits.data)
+    if logits.ndim == 1:
+        target_arr = target_arr[np.newaxis]
+    y = _target_distribution(target_arr, z.shape)
 
-    is_1d = logits.ndim == 1
-    z = logits.data[np.newaxis, :] if is_1d else logits.data
-    n_samples, num_classes = z.shape
+    shifted = z - z.max(axis=-1, keepdims=True)
+    log_probs = shifted - np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
+    # Skip classes with zero target: 0 * -inf would be nan.
+    loss = -np.where(y == 0, 0.0, y * log_probs).sum() / len(z)
 
-    # Log-Sum-Exp trick for numerical stability
-    m = np.max(z, axis=-1, keepdims=True)
-    shifted = z - m
-    exp_shifted = np.exp(shifted)
-    sum_exp = np.sum(exp_shifted, axis=-1, keepdims=True)
-    log_sum_exp = m + np.log(sum_exp)  # shape: (N, 1)
+    def backward(g: np.ndarray) -> None:
+        # Probability targets need not sum to 1, hence the row sum.
+        grad = (np.exp(log_probs) * y.sum(axis=-1, keepdims=True) - y) / len(z)
+        logits._accumulate(g * grad.reshape(logits.shape))
 
-    softmax_probs = exp_shifted / sum_exp  # shape: (N, C)
-
-    # Construct one-hot target matrix Y of shape (N, C)
-    if target_arr.ndim == z.ndim - 1:
-        class_indices = target_arr.astype(np.int64).reshape(-1)
-        y_one_hot = np.zeros_like(z, dtype=np.float64)
-        y_one_hot[np.arange(n_samples), class_indices] = 1.0
-        z_target = z[np.arange(n_samples), class_indices]
-        loss_val = np.mean(log_sum_exp.squeeze(-1) - z_target)
-    elif target_arr.shape == z.shape or (is_1d and target_arr.shape == logits.shape):
-        y_one_hot = (target_arr[np.newaxis, :] if is_1d else target_arr).astype(np.float64)
-        loss_val = np.mean(
-            np.sum(y_one_hot * log_sum_exp, axis=-1) - np.sum(y_one_hot * z, axis=-1)
-        )
-    else:
-        raise ValueError(
-            f"Incompatible target shape {target_arr.shape} for logits shape {logits.shape}."
-        )
-
-    out = Tensor(
-        loss_val,
-        requires_grad=logits.requires_grad,
-        _prev=(logits,) if logits.requires_grad else (),
-        _op="CrossEntropyLoss",
-        name="Loss",
-    )
-
-    def _backward() -> None:
-        if out.grad is None or not logits.requires_grad:
-            return
-        grad_z = (softmax_probs - y_one_hot) / float(n_samples)
-        if is_1d:
-            grad_z = grad_z.squeeze(0)
-        logits.grad += out.grad * grad_z
-
-    out._backward = _backward
-    return out
+    return Tensor._from_op(np.asarray(loss), (logits,), "CrossEntropyLoss", backward, name="Loss")
 
 
 class CrossEntropyLoss(Module):

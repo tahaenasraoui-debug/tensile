@@ -1,517 +1,88 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-live="false">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tensile - 3Blue1Brown / Manim Edition Autograd Engine</title>
-  <!-- KaTeX for crisp LaTeX Computer Modern Mathematical Typography -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Step through backpropagation on computation graphs recorded by the Tensile autograd engine.">
+  <title>Tensile: graph inspector</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>
-    :root {
-      /* Official 3b1b / Manim Color Palette */
-      --manim-bg: #000000;
-      --manim-panel: #08090c;
-      --manim-card: #0c0e14;
-      --manim-grid: #1b263b;
-      --manim-grid-sub: #0d131f;
-      --manim-border: #1e293b;
-      --manim-blue: #58C4DD;
-      --manim-blue-dark: #236B8E;
-      --manim-teal: #5CD0B3;
-      --manim-green: #83C167;
-      --manim-yellow: #FFFF00;
-      --manim-gold: #F0AC5F;
-      --manim-red: #FC6255;
-      --manim-maroon: #C55F73;
-      --manim-purple: #9A72AC;
-      --manim-white: #ECECEC;
-      --manim-muted: #8E9BAE;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      background-color: var(--manim-bg);
-      color: var(--manim-white);
-      font-family: 'IBM Plex Sans', -apple-system, sans-serif;
-      min-height: 100dvh;
-      display: flex;
-      flex-direction: column;
-      overflow-x: hidden;
-    }
-
-    :focus-visible {
-      outline: 2px solid var(--manim-blue);
-      outline-offset: 2px;
-    }
-
-    /* Top Manim Scene Header */
-    header {
-      background: linear-gradient(180deg, #0d1017 0%, #050608 100%);
-      border-bottom: 1px solid var(--manim-border);
-      padding: 12px 24px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-
-    .manim-logo {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: radial-gradient(circle at 35% 35%, var(--manim-blue) 0%, var(--manim-blue-dark) 55%, #000 100%);
-      border: 1.5px solid var(--manim-blue);
-    }
-
-    .brand-title {
-      font-family: 'Georgia', 'Times New Roman', serif;
-      font-size: 1.25rem;
-      font-weight: 400;
-      letter-spacing: 0.5px;
-      color: var(--manim-white);
-    }
-
-    .brand-title span.accent {
-      color: var(--manim-blue);
-      font-style: italic;
-    }
-
-    .engine-pill {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.72rem;
-      padding: 3px 10px;
-      border-radius: 999px;
-      background: rgba(131, 193, 103, 0.12);
-      border: 1px solid var(--manim-green);
-      color: var(--manim-green);
-      letter-spacing: 0.3px;
-    }
-
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .control-group {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      background: #0d111a;
-      border: 1px solid var(--manim-border);
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      color: var(--manim-muted);
-    }
-
-    .control-group select,
-    .control-group input {
-      background: transparent;
-      border: none;
-      color: var(--manim-blue);
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.8rem;
-      font-weight: 600;
-      outline: none;
-      cursor: pointer;
-    }
-
-    .control-group select option {
-      background: #0d111a;
-      color: var(--manim-white);
-    }
-
-    button {
-      font-family: 'IBM Plex Sans', sans-serif;
-      font-size: 0.8rem;
-      font-weight: 500;
-      padding: 7px 14px;
-      border-radius: 6px;
-      border: 1px solid var(--manim-border);
-      background: #111622;
-      color: var(--manim-white);
-      cursor: pointer;
-      transition: border-color 0.18s ease, background-color 0.18s ease;
-    }
-
-    @media (hover: hover) and (pointer: fine) {
-      button:hover {
-        border-color: var(--manim-blue);
-        background: #161d2e;
-      }
-    }
-
-    button.btn-step {
-      background: rgba(88, 196, 221, 0.15);
-      border-color: var(--manim-blue);
-      color: var(--manim-blue);
-    }
-
-    button.btn-train {
-      background: rgba(131, 193, 103, 0.16);
-      border-color: var(--manim-green);
-      color: var(--manim-green);
-    }
-
-    button.btn-train.active {
-      background: rgba(255, 255, 0, 0.18);
-      border-color: var(--manim-yellow);
-      color: var(--manim-yellow);
-    }
-
-    button.btn-reset {
-      background: rgba(252, 98, 85, 0.14);
-      border-color: var(--manim-red);
-      color: var(--manim-red);
-    }
-
-    /* Mathematical Telemetry Bar */
-    .telemetry-bar {
-      background: #040507;
-      border-bottom: 1px solid #151c28;
-      padding: 10px 24px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-    }
-
-    .telemetry-items {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 28px;
-    }
-
-    .telemetry-item {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-      font-family: 'Georgia', serif;
-      font-size: 0.95rem;
-    }
-
-    .telemetry-item .math-label {
-      color: var(--manim-muted);
-      font-style: italic;
-    }
-
-    .telemetry-item .math-val {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.92rem;
-      color: var(--manim-blue);
-      font-weight: 600;
-    }
-
-    .telemetry-item .math-val.yellow { color: var(--manim-yellow); }
-    .telemetry-item .math-val.green { color: var(--manim-green); }
-    .telemetry-item .math-val.red { color: var(--manim-red); }
-
-    /* Main Split Layout */
-    main {
-      flex: 1;
-      display: grid;
-      grid-template-columns: 460px 1fr;
-      gap: 16px;
-      padding: 16px 20px;
-    }
-
-    .manim-stage {
-      background: var(--manim-bg);
-      border: 1px solid #1c2536;
-      border-radius: 10px;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.85);
-      position: relative;
-    }
-
-    .stage-header {
-      background: #07090e;
-      border-bottom: 1px solid #161e2e;
-      padding: 10px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .stage-title {
-      font-family: 'Georgia', serif;
-      font-size: 0.95rem;
-      color: var(--manim-white);
-      letter-spacing: 0.3px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .stage-subtitle {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.72rem;
-      color: var(--manim-muted);
-    }
-
-    .canvas-container {
-      position: relative;
-      width: 100%;
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #000000;
-    }
-
-    #boundaryCanvas {
-      width: 100%;
-      height: auto;
-      aspect-ratio: 1 / 1;
-      display: block;
-      background: #000000;
-    }
-
-    #dagCanvas {
-      width: 100%;
-      height: 100%;
-      min-height: 460px;
-      display: block;
-      background: #000000;
-      cursor: pointer;
-    }
-
-    /* LaTeX Equation Inspector Footer */
-    .inspector-box {
-      background: #06080c;
-      border-top: 1px solid #172030;
-      padding: 12px 16px;
-      min-height: 88px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 6px;
-    }
-
-    .inspector-title {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.75rem;
-      color: var(--manim-gold);
-      text-transform: uppercase;
-      letter-spacing: 0.7px;
-    }
-
-    .inspector-math {
-      font-size: 0.92rem;
-      color: var(--manim-white);
-      overflow-x: auto;
-    }
-
-    .inspector-stats {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.75rem;
-      color: var(--manim-muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-
-    /* Manim Backprop Timeline Scrubber */
-    .scrubber-bar {
-      background: #06080c;
-      border-top: 1px solid #172030;
-      padding: 12px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .scrubber-controls {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    input[type="range"]#backpropSlider {
-      flex: 1;
-      -webkit-appearance: none;
-      appearance: none;
-      height: 5px;
-      background: #1a2232;
-      border-radius: 4px;
-      outline: none;
-    }
-
-    input[type="range"]#backpropSlider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      background: var(--manim-yellow);
-      border: 2px solid var(--manim-panel);
-      cursor: pointer;
-    }
-
-    .scrubber-caption {
-      font-family: 'Georgia', serif;
-      font-style: italic;
-      font-size: 0.85rem;
-      color: var(--manim-muted);
-      display: flex;
-      justify-content: space-between;
-    }
-
-    @media (max-width: 1080px) {
-      main { grid-template-columns: 1fr; }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important;
-      }
-    }
-  </style>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <header>
-    <div class="brand">
-      <div class="manim-logo"></div>
-      <div class="brand-title">
-        Tensile <span class="accent">// Manim Visual Autograd</span>
-      </div>
-      <span id="engineBadge" class="engine-pill">Scene: Ready</span>
-    </div>
-
-    <div class="controls">
-      <div class="control-group">
-        <span>Manifold</span>
-        <select id="datasetSelect">
-          <option value="moons">Two Moons</option>
-          <option value="circles">Concentric Circles</option>
-          <option value="xor">XOR Quadrants</option>
-        </select>
-      </div>
-
-      <div class="control-group">
-        <span>&sigma;(z)</span>
-        <select id="actSelect">
-          <option value="tanh">tanh(z)</option>
-          <option value="relu">ReLU(z)</option>
-          <option value="gelu">GELU(z)</option>
-          <option value="sigmoid">&sigma;(z)</option>
-        </select>
-      </div>
-
-      <div class="control-group">
-        <span>Hidden</span>
-        <input id="hiddenInput" type="number" value="16" min="4" max="64" step="4" style="width: 44px;" />
-      </div>
-
-      <div class="control-group">
-        <span>Optimizer</span>
-        <select id="optSelect">
-          <option value="adam">Adam</option>
-          <option value="sgd">SGD+Mom</option>
-        </select>
-      </div>
-
-      <div class="control-group">
-        <span>&eta;</span>
-        <input id="lrInput" type="number" value="0.03" min="0.001" max="0.5" step="0.005" style="width: 58px;" />
-      </div>
-
-      <button id="stepBtn" class="btn-step">Step (+1)</button>
-      <button id="playTrainBtn" class="btn-train">&#9654; Animate Training</button>
-      <button id="resetBtn" class="btn-reset">Reset Scene</button>
-    </div>
+    <a class="brand" href="../../index.html">TENSILE<span>.</span></a>
+    <nav aria-label="Main navigation">
+      <a class="recorded-only" href="../../index.html">Playground</a>
+      <a href="./" aria-current="page">Graph inspector</a>
+      <a href="https://github.com/tahaenasraoui-debug/tensile">GitHub</a>
+    </nav>
   </header>
 
-  <div class="telemetry-bar">
-    <div class="telemetry-items">
-      <div class="telemetry-item">
-        <span class="math-label">Epoch Step t =</span>
-        <span class="math-val" id="metricStep">0</span>
-      </div>
-      <div class="telemetry-item">
-        <span class="math-label">Cross-Entropy &#8466;(&theta;) =</span>
-        <span class="math-val yellow" id="metricLoss">0.00000</span>
-      </div>
-      <div class="telemetry-item">
-        <span class="math-label">Accuracy =</span>
-        <span class="math-val green" id="metricAcc">0.00%</span>
-      </div>
-      <div class="telemetry-item">
-        <span class="math-label">Active Adjoint Operator:</span>
-        <span class="math-val red" id="metricBackpropOp">Full Forward &amp; Backward DAG</span>
-      </div>
-    </div>
-    <div id="headerFormula" style="font-size: 0.85rem; color: var(--manim-muted);"></div>
-  </div>
-
   <main>
-    <!-- Stage 1: Manim NumberPlane & Decision Manifold -->
-    <section class="manim-stage">
-      <div class="stage-header">
-        <div class="stage-title">
-          <span style="color: var(--manim-blue);">&#9673;</span>
-          <span>R&sup2; Decision Manifold &amp; NumberPlane</span>
-        </div>
-        <span class="stage-subtitle">P(y=1 | x) Contour Field</span>
-      </div>
-      <div class="canvas-container">
-        <canvas id="boundaryCanvas" width="520" height="520"></canvas>
-      </div>
-      <div class="inspector-box" id="nodeInspector">
-        <div class="inspector-title">Manim Mathematical Inspector</div>
-        <div class="inspector-math" id="inspectorLatex"></div>
-        <div class="inspector-stats" id="inspectorStats">
-          Click any node on the computational graph to inspect its analytical local Jacobian and adjoint norm.
-        </div>
-      </div>
+    <div class="intro">
+      <h1>Graph inspector</h1>
+      <p class="recorded-only">Each box is a tensor in a graph recorded by the Python engine. Step backward from the result to see which gradients each operation passes on.</p>
+      <p class="live-only">Each box is a tensor in the graph of the current loss. The network is training in Python on your machine.</p>
+    </div>
+
+    <section class="panel toolbar recorded-only">
+      <label for="example">Graph</label>
+      <select id="example"></select>
+      <p id="example-note"></p>
     </section>
 
-    <!-- Stage 2: Custom Manim Bezier Computation Graph & glowing adjoint pulses -->
-    <section class="manim-stage">
-      <div class="stage-header">
-        <div class="stage-title">
-          <span style="color: var(--manim-yellow);">&#10230;</span>
-          <span>Reverse-Mode Computational Graph &amp; Adjoint Flow</span>
+    <section class="panel live live-only" aria-label="Network">
+      <canvas id="surface" width="240" height="240" role="img" aria-label="Decision surface of the network with the training points"></canvas>
+      <form id="config">
+        <label>Dataset
+          <select name="dataset">
+            <option value="moons">Two moons</option><option value="circles">Circles</option>
+            <option value="xor">XOR</option><option value="spiral">Spiral</option>
+          </select></label>
+        <label>Activation
+          <select name="activation">
+            <option value="tanh">Tanh</option><option value="relu">ReLU</option>
+            <option value="leaky_relu">LeakyReLU</option><option value="gelu">GELU</option>
+            <option value="sigmoid">Sigmoid</option>
+          </select></label>
+        <label>Neurons per layer <input name="hidden" type="number" min="2" max="64" value="16" required></label>
+        <label>Optimizer
+          <select name="optimizer">
+            <option value="adam">Adam</option><option value="adamw">AdamW</option>
+            <option value="rmsprop">RMSprop</option><option value="sgd">SGD with momentum</option>
+          </select></label>
+        <label>Learning rate <input name="lr" type="number" min="0.0001" max="1" step="any" value="0.03" required></label>
+        <div class="buttons">
+          <button type="button" id="train" class="primary">Train</button>
+          <button type="button" id="train-step">One step</button>
+          <button type="button" id="reset">Reset</button>
         </div>
-        <span class="stage-subtitle" id="stepCounterBadge">Chain Rule: All Layers</span>
-      </div>
-      <div class="canvas-container">
-        <canvas id="dagCanvas" width="980" height="520"></canvas>
-      </div>
-      <div class="scrubber-bar">
-        <div class="scrubber-controls">
-          <button id="prevBackpropBtn">&#9664; Prev Rule</button>
-          <button id="playBackpropBtn" class="btn-step">&#9654; Animate Backprop</button>
-          <button id="nextBackpropBtn">Next Rule &#9654;</button>
-          <input id="backpropSlider" type="range" min="-1" max="0" value="-1" />
-        </div>
-        <div class="scrubber-caption">
-          <span id="scrubberStatus">Scrub or click "Animate Backprop" to watch glowing adjoint pulses propagate from &#8466; back to parameters.</span>
-          <span style="color: var(--manim-blue);">3Blue1Brown / Manim Aesthetic Engine</span>
-        </div>
-      </div>
+      </form>
+      <dl id="metrics" aria-live="off"></dl>
     </section>
+
+    <section class="panel">
+      <div class="stepper">
+        <button type="button" id="back" aria-label="Previous step">←</button>
+        <button type="button" id="forward" aria-label="Next step">→</button>
+        <input id="position" type="range" min="0" value="0" aria-label="Backward pass position">
+        <button type="button" id="play">Play</button>
+      </div>
+      <p id="caption" aria-live="polite"></p>
+      <div class="graph-scroll" tabindex="0" role="region" aria-label="Computation graph"><svg id="graph"></svg></div>
+      <ul class="legend">
+        <li><i class="parameter"></i>Trainable</li><li><i class="data"></i>Data</li>
+        <li><i class="result"></i>Result of an operation</li><li><i class="active"></i>Active in this step</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="details" aria-live="polite"></section>
   </main>
 
+  <script src="./graphs.js"></script>
+  <script src="./layout.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
