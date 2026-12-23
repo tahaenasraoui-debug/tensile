@@ -1,269 +1,168 @@
-# visualizer/server.py
 """
-FastAPI backend for the Tensile Interactive Computational Graph Inspector
-and 2D Neural Network Decision Boundary Sandbox.
+Serves the graph inspector with a live network behind it, trained by the Python engine.
 
-Launch via:
-    uvicorn visualizer.server:app --reload
+    uvicorn visualizer.server:app
+
+There is one network per server, shared by every open page. This is a local tool: it has no
+authentication, so do not expose it to a network.
 """
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-import tensile as tl
-from tensile import Tensor, nn
+from tensile import Tensor, nn, no_grad, optim
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+GRID_SIZE = 48
+GRID_LIMIT = 2.0
 
-app = FastAPI(title="Tensile Autograd & Neural Sandbox")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+Dataset = Literal["moons", "circles", "xor", "spiral"]
+Activation = Literal["tanh", "relu", "leaky_relu", "gelu", "sigmoid"]
+OptimizerName = Literal["adam", "adamw", "rmsprop", "sgd"]
+
+ACTIVATIONS: dict[str, type[nn.Module]] = {
+    "tanh": nn.Tanh,
+    "relu": nn.ReLU,
+    "leaky_relu": nn.LeakyReLU,
+    "gelu": nn.GELU,
+    "sigmoid": nn.Sigmoid,
+}
 
 
-# -------------------------------------------------------------------------
-# Synthetic 2D Datasets (Moons, Circles, XOR)
-# -------------------------------------------------------------------------
-def make_dataset(
-    kind: Literal["moons", "circles", "xor", "spiral"] = "moons",
-    n_samples: int = 200,
-    seed: int = 42,
-) -> tuple[np.ndarray, np.ndarray]:
+def make_dataset(kind: Dataset, n_samples: int = 200, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
+    """Returns points (N, 2) within [-2, 2] and labels (N,) of 0 or 1."""
     rng = np.random.default_rng(seed)
-    n_half = n_samples // 2
+    y = np.arange(n_samples) % 2
+    side = 2 * y - 1
 
-    if kind == "moons":
-        t1 = np.linspace(0, np.pi, n_half)
-        t2 = np.linspace(0, np.pi, n_samples - n_half)
-        x1 = np.stack([np.cos(t1), np.sin(t1)], axis=1)
-        x2 = np.stack([1.0 - np.cos(t2), 0.5 - np.sin(t2)], axis=1)
-        X = np.vstack([x1, x2]) + rng.normal(0.0, 0.14, size=(n_samples, 2))
-        X = (X - X.mean(axis=0)) / (X.std(axis=0) + 1e-8)
-        y = np.hstack([np.zeros(n_half, dtype=np.int64), np.ones(n_samples - n_half, dtype=np.int64)])
-
-    elif kind == "circles":
-        angles1 = rng.uniform(0, 2 * np.pi, n_half)
-        angles2 = rng.uniform(0, 2 * np.pi, n_samples - n_half)
-        r1 = rng.normal(0.45, 0.08, size=n_half)
-        r2 = rng.normal(1.15, 0.10, size=n_samples - n_half)
-        x1 = np.stack([r1 * np.cos(angles1), r1 * np.sin(angles1)], axis=1)
-        x2 = np.stack([r2 * np.cos(angles2), r2 * np.sin(angles2)], axis=1)
-        X = np.vstack([x1, x2])
-        y = np.hstack([np.zeros(n_half, dtype=np.int64), np.ones(n_samples - n_half, dtype=np.int64)])
-
+    if kind == "xor":
+        points = rng.uniform(-1.4, 1.4, size=(n_samples, 2))
+        return points, (points[:, 0] * points[:, 1] < 0).astype(np.int64)
+    if kind == "circles":
+        angle = rng.uniform(0, 2 * np.pi, n_samples)
+        radius = np.where(y == 1, 1.3, 0.5)
+        points = np.stack([radius * np.cos(angle), radius * np.sin(angle)], axis=1)
     elif kind == "spiral":
-        t = np.linspace(0.1, 1.0, n_half)
-        theta1 = t * 2.5 * np.pi
-        theta2 = theta1 + np.pi
-        r = t * 1.3
-        x1 = np.stack([r * np.cos(theta1), r * np.sin(theta1)], axis=1)
-        x2 = np.stack([r * np.cos(theta2), r * np.sin(theta2)], axis=1)
-        X = np.vstack([x1, x2]) + rng.normal(0.0, 0.05, size=(n_samples, 2))
-        y = np.hstack([np.zeros(n_half, dtype=np.int64), np.ones(n_samples - n_half, dtype=np.int64)])
-
-    else:  # "xor"
-        X = rng.uniform(-1.4, 1.4, size=(n_samples, 2))
-        y = ((X[:, 0] * X[:, 1]) < 0).astype(np.int64)
-
-    return X.astype(np.float64), y
+        t = rng.uniform(0.1, 1.0, n_samples)
+        angle = t * 2.5 * np.pi
+        points = 1.5 * (t * side * np.stack([np.cos(angle), np.sin(angle)])).T
+    else:
+        angle = rng.uniform(0, np.pi, n_samples)
+        x1 = np.where(y == 1, 1 - np.cos(angle), np.cos(angle)) - 0.5
+        x2 = np.where(y == 1, 0.5 - np.sin(angle), np.sin(angle)) - 0.25
+        points = np.stack([x1, x2], axis=1)
+    noise = 0.05 if kind == "spiral" else 0.1
+    return points + rng.normal(0.0, noise, size=points.shape), y.astype(np.int64)
 
 
-# -------------------------------------------------------------------------
-# Sandbox Training Session State
-# -------------------------------------------------------------------------
-class StepRequest(BaseModel):
-    dataset: Literal["moons", "circles", "xor", "spiral"] = "moons"
-    activation: Literal["relu", "tanh", "gelu", "sigmoid", "leaky_relu"] = "tanh"
-    hidden_dim: int = Field(default=16, ge=4, le=64)
-    optimizer: Literal["adam", "sgd", "adamw", "rmsprop"] = "adam"
+class Config(BaseModel):
+    dataset: Dataset = "moons"
+    activation: Activation = "tanh"
+    hidden: int = Field(default=16, ge=2, le=64)
+    optimizer: OptimizerName = "adam"
+
+
+class StepRequest(Config):
     lr: float = Field(default=0.03, gt=0.0, le=1.0)
-    steps: int = Field(default=1, ge=1, le=25)
+    steps: int = Field(default=1, ge=0, le=50)
     reset: bool = False
 
 
-class SandboxSession:
-    def __init__(self) -> None:
-        self.dataset_name: Literal["moons", "circles", "xor", "spiral"] = "moons"
-        self.activation_name: Literal["relu", "tanh", "gelu", "sigmoid", "leaky_relu"] = "tanh"
-        self.hidden_dim: int = 16
-        self.optimizer_name: Literal["adam", "sgd", "adamw", "rmsprop"] = "adam"
-        self.lr: float = 0.03
-        self.step_count: int = 0
-        self.last_loss: float = 0.0
-        self.last_acc: float = 0.0
-        self.last_graph: dict[str, Any] = {"nodes": [], "edges": [], "backprop_steps": []}
-        self.configure()
+class Session:
+    """The network being trained, along with the graph of its latest loss."""
 
-    def _make_activation(self, name: str) -> nn.Module:
-        if name == "relu":
-            return nn.ReLU()
-        if name == "leaky_relu":
-            return nn.LeakyReLU()
-        if name == "gelu":
-            return nn.GELU()
-        if name == "sigmoid":
-            return nn.Sigmoid()
-        return nn.Tanh()
-
-    def configure(
-        self,
-        dataset: Literal["moons", "circles", "xor", "spiral"] = "moons",
-        activation: Literal["relu", "tanh", "gelu", "sigmoid", "leaky_relu"] = "tanh",
-        hidden_dim: int = 16,
-        optimizer: Literal["adam", "sgd", "adamw", "rmsprop"] = "adam",
-        lr: float = 0.03,
-    ) -> None:
-        np.random.seed(42)
-        self.dataset_name = dataset
-        self.activation_name = activation
-        self.hidden_dim = hidden_dim
-        self.optimizer_name = optimizer
-        self.lr = lr
-        self.step_count = 0
-
-        self.X, self.y = make_dataset(dataset, n_samples=200, seed=42)
-        self.fc1 = nn.Linear(2, hidden_dim, name_prefix="L1")
-        self.act1 = self._make_activation(activation)
-        self.fc2 = nn.Linear(hidden_dim, hidden_dim, name_prefix="L2")
-        self.act2 = self._make_activation(activation)
-        self.fc3 = nn.Linear(hidden_dim, 2, name_prefix="L3")
-        self.criterion = nn.CrossEntropyLoss()
-
-        params = [
-            self.fc1.weight,
-            self.fc1.bias,
-            self.fc2.weight,
-            self.fc2.bias,
-            self.fc3.weight,
-            self.fc3.bias,
-        ]
-        if optimizer == "adam":
-            self.opt: tl.optim.Optimizer = tl.optim.Adam(params, lr=lr)
-        elif optimizer == "adamw":
-            self.opt = tl.optim.AdamW(params, lr=lr)
-        elif optimizer == "rmsprop":
-            self.opt = tl.optim.RMSprop(params, lr=lr)
-        else:
-            self.opt = tl.optim.SGD(params, lr=lr, momentum=0.9)
-
-        # Perform an initial forward+backward pass so the graph is immediately populated
-        self._forward_backward_only()
-
-    def _forward_backward_only(self) -> tuple[Tensor, Tensor]:
-        self.opt.zero_grad()
-        x_t = Tensor(self.X, requires_grad=False, name="Input X")
-        h1 = self.act1(self.fc1(x_t))
-        h1.name = "Hidden 1"
-        h2 = self.act2(self.fc2(h1))
-        h2.name = "Hidden 2"
-        logits = self.fc3(h2)
-        logits.name = "Logits"
-        loss = self.criterion(logits, self.y)
-        loss.backward()
-
-        preds = np.argmax(logits.data, axis=-1)
-        self.last_loss = float(loss.data.item())
-        self.last_acc = float(np.mean(preds == self.y) * 100.0)
-        self.last_graph = loss.to_graph_dict()
-        return logits, loss
-
-    def step(self, num_steps: int = 1) -> dict[str, Any]:
-        for _ in range(num_steps):
-            self._forward_backward_only()
-            self.opt.step()
-            self.step_count += 1
-
-        return self.snapshot()
-
-    def snapshot(self, grid_res: int = 42) -> dict[str, Any]:
-        x_min, x_max = -2.0, 2.0
-        y_min, y_max = -2.0, 2.0
-        xx, yy = np.meshgrid(
-            np.linspace(x_min, x_max, grid_res),
-            np.linspace(y_min, y_max, grid_res),
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.steps = 0
+        np.random.seed(0)
+        self.x, self.y = make_dataset(config.dataset)
+        activation = ACTIVATIONS[config.activation]
+        self.model = nn.Sequential(
+            nn.Linear(2, config.hidden, name_prefix="layer1"),
+            activation(),
+            nn.Linear(config.hidden, config.hidden, name_prefix="layer2"),
+            activation(),
+            nn.Linear(config.hidden, 2, name_prefix="layer3"),
         )
-        grid_pts = np.c_[xx.ravel(), yy.ravel()]
+        params = self.model.parameters()
+        self.optimizer: optim.Optimizer = {
+            "adam": optim.Adam,
+            "adamw": optim.AdamW,
+            "rmsprop": optim.RMSprop,
+            "sgd": lambda p: optim.SGD(p, momentum=0.9),
+        }[config.optimizer](params)
+        self._forward_backward()
 
-        # Fast forward evaluation over the 2D contour grid
-        g_t = Tensor(grid_pts, requires_grad=False)
-        logits = self.fc3(self.act2(self.fc2(self.act1(self.fc1(g_t))))).data
-        shifted = logits - np.max(logits, axis=-1, keepdims=True)
-        exps = np.exp(shifted)
-        probs_class1 = (exps[:, 1] / np.sum(exps, axis=-1)).reshape(grid_res, grid_res)
+    def _forward_backward(self) -> None:
+        self.optimizer.zero_grad()
+        logits = self.model(Tensor(self.x, name="points"))
+        logits.name = "logits"
+        loss = nn.cross_entropy(logits, self.y)
+        loss.backward()
+        self.loss = loss.item()
+        self.accuracy = float((logits.numpy().argmax(axis=-1) == self.y).mean())
+        self.graph = loss.to_graph_dict()
 
+    def step(self, count: int, lr: float) -> None:
+        self.optimizer.lr = lr
+        for _ in range(count):
+            # Gradients are already in place from the previous pass. Recomputing them after the
+            # update keeps the reported loss and graph in line with the current weights.
+            self.optimizer.step()
+            self._forward_backward()
+            self.steps += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        axis = np.linspace(-GRID_LIMIT, GRID_LIMIT, GRID_SIZE)
+        grid = np.stack(np.meshgrid(axis, axis[::-1]), axis=-1).reshape(-1, 2)  # top row first
+        with no_grad():
+            probs = nn.Softmax()(self.model(Tensor(grid))).numpy()[:, 1]
         return {
-            "step": self.step_count,
-            "loss": round(self.last_loss, 5),
-            "accuracy": round(self.last_acc, 2),
-            "dataset": self.dataset_name,
-            "points": self.X.tolist(),
+            "config": self.config.model_dump(),
+            "steps": self.steps,
+            "loss": self.loss,
+            "accuracy": self.accuracy,
+            "points": self.x.tolist(),
             "labels": self.y.tolist(),
-            "boundary": {
-                "x_min": x_min,
-                "x_max": x_max,
-                "y_min": y_min,
-                "y_max": y_max,
-                "resolution": grid_res,
-                "grid_probs": np.round(probs_class1, 4).tolist(),
-            },
-            "graph": self.last_graph,
+            "surface": {"size": GRID_SIZE, "limit": GRID_LIMIT, "probs": probs.round(4).tolist()},
+            "graph": self.graph,
         }
 
 
-SESSION = SandboxSession()
+app = FastAPI(title="Tensile graph inspector")
+_session = Session(Config())
+_lock = threading.Lock()  # FastAPI runs these handlers in a thread pool
 
 
-@app.post("/step")
-def run_step(req: StepRequest) -> dict[str, Any]:
-    needs_reinit = (
-        req.reset
-        or req.dataset != SESSION.dataset_name
-        or req.activation != SESSION.activation_name
-        or req.hidden_dim != SESSION.hidden_dim
-        or req.optimizer != SESSION.optimizer_name
-    )
-    if needs_reinit:
-        SESSION.configure(
-            dataset=req.dataset,
-            activation=req.activation,
-            hidden_dim=req.hidden_dim,
-            optimizer=req.optimizer,
-            lr=req.lr,
-        )
-        if req.reset:
-            return SESSION.snapshot()
-    else:
-        SESSION.opt.lr = req.lr
-
-    return SESSION.step(num_steps=req.steps)
+@app.post("/api/step")
+def step(request: StepRequest) -> dict[str, Any]:
+    """Trains for `steps` steps, starting over first if the configuration changed."""
+    global _session
+    config = Config(**request.model_dump(include=set(Config.model_fields)))
+    with _lock:
+        if request.reset or config != _session.config:
+            _session = Session(config)
+        _session.step(request.steps, request.lr)
+        if not np.isfinite(_session.loss):  # JSON has no way to write nan
+            raise HTTPException(409, "Training diverged. Lower the learning rate and reset.")
+        return _session.snapshot()
 
 
-@app.get("/graph")
-def get_graph() -> dict[str, Any]:
-    return {
-        "step": SESSION.step_count,
-        "loss": round(SESSION.last_loss, 5),
-        "accuracy": round(SESSION.last_acc, 2),
-        "graph": SESSION.last_graph,
-    }
+@app.get("/", response_class=HTMLResponse)
+def index() -> str:
+    page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    return page.replace('data-live="false"', 'data-live="true"')
 
 
-@app.get("/")
-def serve_index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
-
-
-if WEB_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+# Mounted last so the routes above win. The page loads its files by relative path, which works
+# the same here, on GitHub Pages and straight from disk.
+app.mount("/", StaticFiles(directory=WEB_DIR), name="web")

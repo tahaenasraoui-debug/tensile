@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from tensile.nn.module import Module
 from tensile.tensor import Tensor, unbroadcast
@@ -15,7 +16,9 @@ from tensile.tensor import Tensor, unbroadcast
 
 class Linear(Module):
     """
-    Affine linear transformation layer: y = x @ W + b.
+    Affine transformation: y = x @ W + b.
+
+    `weight` has shape (in_features, out_features), the transpose of PyTorch's layout.
     """
 
     def __init__(
@@ -70,25 +73,12 @@ class LeakyReLU(Module):
         self.negative_slope = float(negative_slope)
 
     def forward(self, x: Tensor) -> Tensor:
-        mask = x.data > 0
-        slope = self.negative_slope
-        out_data = np.where(mask, x.data, slope * x.data)
+        slopes = np.where(x.data > 0, 1.0, self.negative_slope)
 
-        out = Tensor(
-            out_data,
-            requires_grad=x.requires_grad,
-            _prev=(x,) if x.requires_grad else (),
-            _op="LeakyReLU",
-        )
+        def backward(g: np.ndarray) -> None:
+            x._accumulate(g * slopes)
 
-        def _backward() -> None:
-            if out.grad is None or not x.requires_grad:
-                return
-            grad = np.where(mask, out.grad, slope * out.grad)
-            x.grad += grad
-
-        out._backward = _backward
-        return out
+        return Tensor._from_op(x.data * slopes, (x,), "LeakyReLU", backward)
 
     def __repr__(self) -> str:
         return f"LeakyReLU(negative_slope={self.negative_slope})"
@@ -127,7 +117,7 @@ class Dropout(Module):
     def __init__(self, p: float = 0.5) -> None:
         super().__init__()
         if p < 0.0 or p >= 1.0:
-            raise ValueError(f"Dropout probability has to be between 0 and 1, got {p}")
+            raise ValueError(f"Dropout probability must be in [0, 1), got {p}")
         self.p = float(p)
 
     def forward(self, x: Tensor) -> Tensor:
@@ -135,26 +125,59 @@ class Dropout(Module):
             return x
 
         keep_p = 1.0 - self.p
-        mask = (np.random.rand(*x.shape) < keep_p).astype(np.float64) / keep_p
-        out_data = x.data * mask
+        mask = (np.random.rand(*x.shape) < keep_p) / keep_p
 
-        out = Tensor(
-            out_data,
-            requires_grad=x.requires_grad,
-            _prev=(x,) if x.requires_grad else (),
-            _op="Dropout",
-        )
+        def backward(g: np.ndarray) -> None:
+            x._accumulate(g * mask)
 
-        def _backward() -> None:
-            if out.grad is None or not x.requires_grad:
-                return
-            x.grad += out.grad * mask
-
-        out._backward = _backward
-        return out
+        return Tensor._from_op(x.data * mask, (x,), "Dropout", backward)
 
     def __repr__(self) -> str:
         return f"Dropout(p={self.p})"
+
+
+def _normalize(
+    x: Tensor,
+    mean: np.ndarray,
+    var: np.ndarray,
+    eps: float,
+    weight: Tensor | None,
+    bias: Tensor | None,
+    affine_shape: tuple[int, ...],
+    stats_axes: tuple[int, ...] | None,
+    op: str,
+) -> Tensor:
+    """
+    Computes `(x - mean) / sqrt(var + eps) * weight + bias` as one graph node.
+
+    `stats_axes` lists the axes `mean` and `var` were computed over, so their dependence on
+    `x` is differentiated too. Pass None when they are constants (BatchNorm in eval mode).
+    """
+    std_inv = 1.0 / np.sqrt(var + eps)
+    x_hat = (x.data - mean) * std_inv
+    out_data = x_hat
+    if weight is not None:
+        out_data = out_data * weight.data.reshape(affine_shape)
+    if bias is not None:
+        out_data = out_data + bias.data.reshape(affine_shape)
+
+    def backward(g: np.ndarray) -> None:
+        if bias is not None:
+            bias._accumulate(unbroadcast(g, affine_shape).reshape(bias.shape))
+        if weight is not None:
+            weight._accumulate(unbroadcast(g * x_hat, affine_shape).reshape(weight.shape))
+            g = g * weight.data.reshape(affine_shape)
+        if x.requires_grad:
+            if stats_axes is not None:
+                g = (
+                    g
+                    - g.mean(axis=stats_axes, keepdims=True)
+                    - x_hat * (g * x_hat).mean(axis=stats_axes, keepdims=True)
+                )
+            x._accumulate(g * std_inv)
+
+    parents = [t for t in (x, weight, bias) if t is not None]
+    return Tensor._from_op(out_data, parents, op, backward)
 
 
 class LayerNorm(Module):
@@ -195,58 +218,22 @@ class LayerNorm(Module):
 
     def forward(self, x: Tensor) -> Tensor:
         norm_dims = len(self.normalized_shape)
-        axis = tuple(range(x.ndim - norm_dims, x.ndim))
-        m = int(np.prod(self.normalized_shape))
-
-        mean = np.mean(x.data, axis=axis, keepdims=True)
-        var = np.var(x.data, axis=axis, keepdims=True)
-        std_inv = 1.0 / np.sqrt(var + self.eps)
-        x_hat = (x.data - mean) * std_inv
-
-        out_data = x_hat
-        if self.elementwise_affine and self.weight is not None:
-            out_data = out_data * self.weight.data
-            if self.bias is not None:
-                out_data = out_data + self.bias.data
-
-        parents = [x]
-        if self.elementwise_affine:
-            if self.weight is not None and self.weight.requires_grad:
-                parents.append(self.weight)
-            if self.bias is not None and self.bias.requires_grad:
-                parents.append(self.bias)
-
-        out = Tensor(
-            out_data,
-            requires_grad=any(p.requires_grad for p in parents),
-            _prev=parents,
-            _op="LayerNorm",
+        if x.shape[-norm_dims:] != self.normalized_shape:
+            raise ValueError(
+                f"Expected trailing dimensions {self.normalized_shape}, got shape {x.shape}"
+            )
+        axes = tuple(range(x.ndim - norm_dims, x.ndim))
+        return _normalize(
+            x,
+            mean=x.data.mean(axis=axes, keepdims=True),
+            var=x.data.var(axis=axes, keepdims=True),
+            eps=self.eps,
+            weight=self.weight,
+            bias=self.bias,
+            affine_shape=(1,) * (x.ndim - norm_dims) + self.normalized_shape,
+            stats_axes=axes,
+            op="LayerNorm",
         )
-
-        def _backward() -> None:
-            if out.grad is None:
-                return
-
-            if self.elementwise_affine and self.weight is not None:
-                if self.bias is not None and self.bias.requires_grad:
-                    db = unbroadcast(out.grad, self.bias.shape)
-                    self.bias.grad += db
-                if self.weight.requires_grad:
-                    dw = unbroadcast(out.grad * x_hat, self.weight.shape)
-                    self.weight.grad += dw
-                dy = out.grad * self.weight.data
-            else:
-                dy = out.grad
-
-            if x.requires_grad:
-                dx_hat = dy
-                sum_dx_hat = np.sum(dx_hat, axis=axis, keepdims=True)
-                sum_dx_hat_x_hat = np.sum(dx_hat * x_hat, axis=axis, keepdims=True)
-                dx = (1.0 / m) * std_inv * (m * dx_hat - sum_dx_hat - x_hat * sum_dx_hat_x_hat)
-                x.grad += dx
-
-        out._backward = _backward
-        return out
 
     def __repr__(self) -> str:
         return (
@@ -304,87 +291,37 @@ class BatchNorm1d(Module):
             )
 
         axes = (0,) if x.ndim == 2 else (0, 2)
-        n = x.data.shape[0] if x.ndim == 2 else x.data.shape[0] * x.data.shape[2]
+        stats_shape = (1, -1) if x.ndim == 2 else (1, -1, 1)
 
         if self.training:
-            mean = np.mean(x.data, axis=axes, keepdims=True)
-            var = np.var(x.data, axis=axes, keepdims=True)
-            std_inv = 1.0 / np.sqrt(var + self.eps)
-            x_hat = (x.data - mean) * std_inv
-
-            # Update running statistics with momentum (squeeze only reduction axes so num_features=1 stays 1D)
-            mean_flat = mean.squeeze(axis=axes)
-            var_flat = var.squeeze(axis=axes)
-            unbiased_var = var_flat * (n / max(1, n - 1))
-            self.running_mean[...] = (
-                (1.0 - self.momentum) * self.running_mean + self.momentum * mean_flat
-            )
+            n = x.size // self.num_features
+            if n < 2:
+                raise ValueError(
+                    f"BatchNorm1d needs more than one value per channel in training, got shape {x.shape}"
+                )
+            mean = x.data.mean(axis=axes, keepdims=True)
+            var = x.data.var(axis=axes, keepdims=True)
+            # As in PyTorch, the running variance is unbiased but the batch variance is not.
+            m = self.momentum
+            self.running_mean[...] = (1.0 - m) * self.running_mean + m * mean.reshape(-1)
             self.running_var[...] = (
-                (1.0 - self.momentum) * self.running_var + self.momentum * unbiased_var
+                (1.0 - m) * self.running_var + m * var.reshape(-1) * n / (n - 1)
             )
         else:
-            rm = (
-                self.running_mean.reshape(1, -1)
-                if x.ndim == 2
-                else self.running_mean.reshape(1, -1, 1)
-            )
-            rv = (
-                self.running_var.reshape(1, -1)
-                if x.ndim == 2
-                else self.running_var.reshape(1, -1, 1)
-            )
-            std_inv = 1.0 / np.sqrt(rv + self.eps)
-            x_hat = (x.data - rm) * std_inv
+            mean = self.running_mean.reshape(stats_shape)
+            var = self.running_var.reshape(stats_shape)
 
-        out_data = x_hat
-        w_shape = (1, -1) if x.ndim == 2 else (1, -1, 1)
-
-        if self.affine and self.weight is not None:
-            out_data = out_data * self.weight.data.reshape(w_shape)
-            if self.bias is not None:
-                out_data = out_data + self.bias.data.reshape(w_shape)
-
-        parents = [x]
-        if self.affine:
-            if self.weight is not None and self.weight.requires_grad:
-                parents.append(self.weight)
-            if self.bias is not None and self.bias.requires_grad:
-                parents.append(self.bias)
-
-        out = Tensor(
-            out_data,
-            requires_grad=any(p.requires_grad for p in parents),
-            _prev=parents,
-            _op="BatchNorm1d",
+        return _normalize(
+            x,
+            mean=mean,
+            var=var,
+            eps=self.eps,
+            weight=self.weight,
+            bias=self.bias,
+            affine_shape=mean.shape,
+            stats_axes=axes if self.training else None,
+            op="BatchNorm1d",
         )
-
-        is_training = self.training
-
-        def _backward() -> None:
-            if out.grad is None:
-                return
-
-            if self.affine and self.weight is not None:
-                if self.bias is not None and self.bias.requires_grad:
-                    self.bias.grad += np.sum(out.grad, axis=axes)
-                if self.weight.requires_grad:
-                    self.weight.grad += np.sum(out.grad * x_hat, axis=axes)
-                dy = out.grad * self.weight.data.reshape(w_shape)
-            else:
-                dy = out.grad
-
-            if x.requires_grad:
-                if is_training:
-                    dx_hat = dy
-                    sum_dx_hat = np.sum(dx_hat, axis=axes, keepdims=True)
-                    sum_dx_hat_x_hat = np.sum(dx_hat * x_hat, axis=axes, keepdims=True)
-                    dx = (1.0 / n) * std_inv * (n * dx_hat - sum_dx_hat - x_hat * sum_dx_hat_x_hat)
-                    x.grad += dx
-                else:
-                    x.grad += dy * std_inv
-
-        out._backward = _backward
-        return out
 
     def __repr__(self) -> str:
         return (
@@ -424,77 +361,42 @@ class Flatten(Module):
 # Convolution & Pooling Modules
 # =========================================================================
 
-def _im2col(
+def _windows(
     x: np.ndarray,
-    kh: int,
-    kw: int,
+    kernel: tuple[int, int],
     stride: tuple[int, int],
     padding: tuple[int, int],
-) -> tuple[np.ndarray, int, int]:
-    """
-    Extracts sliding 2D spatial patches into a 2D matrix of shape
-    (C_in * kh * kw, N * H_out * W_out).
-    """
-    n, c, h, w = x.shape
-    sh, sw = stride
-    ph, pw = padding
-
-    if ph > 0 or pw > 0:
-        x_padded = np.pad(x, ((0, 0), (0, 0), (ph, ph), (pw, pw)), mode="constant")
-    else:
-        x_padded = x
-
-    h_pad, w_pad = x_padded.shape[2], x_padded.shape[3]
-    h_out = (h_pad - kh) // sh + 1
-    w_out = (w_pad - kw) // sw + 1
-
-    shape = (n, c, kh, kw, h_out, w_out)
-    strides = (
-        x_padded.strides[0],
-        x_padded.strides[1],
-        x_padded.strides[2],
-        x_padded.strides[3],
-        x_padded.strides[2] * sh,
-        x_padded.strides[3] * sw,
-    )
-    patches = np.lib.stride_tricks.as_strided(x_padded, shape=shape, strides=strides)
-    cols = patches.transpose(1, 2, 3, 0, 4, 5).reshape(c * kh * kw, n * h_out * w_out)
-    return cols, h_out, w_out
-
-
-def _col2im(
-    cols: np.ndarray,
-    x_shape: tuple[int, int, int, int],
-    kh: int,
-    kw: int,
-    stride: tuple[int, int],
-    padding: tuple[int, int],
-    h_out: int,
-    w_out: int,
+    fill: float = 0.0,
 ) -> np.ndarray:
-    """
-    Accumulates gradients from 2D column format back into input image dimensions (N, C, H, W).
-    """
+    """Returns a view of every kernel-sized patch, shaped (N, C, H_out, W_out, kh, kw)."""
+    (kh, kw), (sh, sw), (ph, pw) = kernel, stride, padding
+    x = x.astype(np.float64, copy=False)  # integer images could not hold a fill of -inf
+    if ph or pw:
+        x = np.pad(x, ((0, 0), (0, 0), (ph, ph), (pw, pw)), constant_values=fill)
+    if x.shape[2] < kh or x.shape[3] < kw:
+        raise ValueError(f"Kernel {kernel} is larger than the padded input {x.shape[2:]}")
+    return sliding_window_view(x, (kh, kw), axis=(2, 3))[:, :, ::sh, ::sw]
+
+
+def _fold(
+    patches: np.ndarray,
+    x_shape: tuple[int, ...],
+    stride: tuple[int, int],
+    padding: tuple[int, int],
+) -> np.ndarray:
+    """Adds patches shaped like `_windows` output back into an image: the adjoint of `_windows`."""
     n, c, h, w = x_shape
-    sh, sw = stride
-    ph, pw = padding
-    h_pad = h + 2 * ph
-    w_pad = w + 2 * pw
-
-    cols_reshaped = cols.reshape(c, kh, kw, n, h_out, w_out).transpose(3, 0, 1, 2, 4, 5)
-    dx_pad = np.zeros((n, c, h_pad, w_pad), dtype=np.float64)
-
+    h_out, w_out, kh, kw = patches.shape[2:]
+    (sh, sw), (ph, pw) = stride, padding
+    out = np.zeros((n, c, h + 2 * ph, w + 2 * pw))
     for i in range(kh):
         for j in range(kw):
-            dx_pad[:, :, i : i + h_out * sh : sh, j : j + w_out * sw : sw] += (
-                cols_reshaped[:, :, i, j, :, :]
-            )
+            out[:, :, i : i + h_out * sh : sh, j : j + w_out * sw : sw] += patches[..., i, j]
+    return out[:, :, ph : ph + h, pw : pw + w]
 
-    if ph > 0 or pw > 0:
-        h_slice = slice(ph, h_pad - ph) if ph > 0 else slice(None)
-        w_slice = slice(pw, w_pad - pw) if pw > 0 else slice(None)
-        return dx_pad[:, :, h_slice, w_slice]
-    return dx_pad
+
+def _pair(value: int | tuple[int, int]) -> tuple[int, int]:
+    return (value, value) if isinstance(value, int) else tuple(value)
 
 
 class Conv2d(Module):
@@ -516,11 +418,9 @@ class Conv2d(Module):
         super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
-        self.kernel_size = (
-            (kernel_size, kernel_size) if isinstance(kernel_size, int) else tuple(kernel_size)
-        )
-        self.stride = (stride, stride) if isinstance(stride, int) else tuple(stride)
-        self.padding = (padding, padding) if isinstance(padding, int) else tuple(padding)
+        self.kernel_size = _pair(kernel_size)
+        self.stride = _pair(stride)
+        self.padding = _pair(padding)
 
         kh, kw = self.kernel_size
         k = 1.0 / np.sqrt(in_channels * kh * kw)
@@ -541,59 +441,33 @@ class Conv2d(Module):
                 f"Expected {self.in_channels} input channels, but got {x.shape[1]}"
             )
 
-        n, c, h, w = x.shape
-        kh, kw = self.kernel_size
-        cols, h_out, w_out = _im2col(x.data, kh, kw, self.stride, self.padding)
+        n = x.shape[0]
+        c_out = self.out_channels
+        windows = _windows(x.data, self.kernel_size, self.stride, self.padding)
+        h_out, w_out = windows.shape[2:4]
 
-        w_row = self.weight.data.reshape(self.out_channels, -1)
-        out_row = w_row @ cols  # (C_out, N * H_out * W_out)
-
+        # One row per output position, so the convolution is a single matrix product.
+        rows = windows.transpose(0, 2, 3, 1, 4, 5).reshape(n * h_out * w_out, -1)
+        kernels = self.weight.data.reshape(c_out, -1)
+        out_rows = rows @ kernels.T
         if self.bias is not None:
-            out_row = out_row + self.bias.data.reshape(-1, 1)
+            out_rows = out_rows + self.bias.data
 
-        out_data = out_row.reshape(self.out_channels, n, h_out, w_out).transpose(1, 0, 2, 3)
-
-        parents = [x, self.weight]
-        if self.bias is not None:
-            parents.append(self.bias)
-
-        out = Tensor(
-            out_data,
-            requires_grad=any(p.requires_grad for p in parents),
-            _prev=parents,
-            _op="Conv2d",
-        )
-
-        def _backward() -> None:
-            if out.grad is None:
-                return
-
-            # dOut in row format: (C_out, N * H_out * W_out)
-            dout_row = out.grad.transpose(1, 0, 2, 3).reshape(self.out_channels, -1)
-
-            if self.bias is not None and self.bias.requires_grad:
-                self.bias.grad += np.sum(out.grad, axis=(0, 2, 3))
-
+        def backward(g: np.ndarray) -> None:
+            g_rows = g.transpose(0, 2, 3, 1).reshape(-1, c_out)
+            if self.bias is not None:
+                self.bias._accumulate(g_rows.sum(axis=0))
             if self.weight.requires_grad:
-                dw_row = dout_row @ cols.T
-                self.weight.grad += dw_row.reshape(self.weight.shape)
-
+                self.weight._accumulate((g_rows.T @ rows).reshape(self.weight.shape))
             if x.requires_grad:
-                dcols = w_row.T @ dout_row
-                dx = _col2im(
-                    dcols,
-                    x.shape,
-                    kh,
-                    kw,
-                    self.stride,
-                    self.padding,
-                    h_out,
-                    w_out,
+                patches = (g_rows @ kernels).reshape(n, h_out, w_out, x.shape[1], *self.kernel_size)
+                x._accumulate(
+                    _fold(patches.transpose(0, 3, 1, 2, 4, 5), x.shape, self.stride, self.padding)
                 )
-                x.grad += dx
 
-        out._backward = _backward
-        return out
+        parents = [t for t in (x, self.weight, self.bias) if t is not None]
+        out_data = out_rows.reshape(n, h_out, w_out, c_out).transpose(0, 3, 1, 2)
+        return Tensor._from_op(out_data, parents, "Conv2d", backward)
 
     def __repr__(self) -> str:
         return (
@@ -616,82 +490,28 @@ class MaxPool2d(Module):
         padding: int | tuple[int, int] = 0,
     ) -> None:
         super().__init__()
-        self.kernel_size = (
-            (kernel_size, kernel_size) if isinstance(kernel_size, int) else tuple(kernel_size)
-        )
-        if stride is None:
-            self.stride = self.kernel_size
-        else:
-            self.stride = (stride, stride) if isinstance(stride, int) else tuple(stride)
-        self.padding = (padding, padding) if isinstance(padding, int) else tuple(padding)
+        self.kernel_size = _pair(kernel_size)
+        self.stride = self.kernel_size if stride is None else _pair(stride)
+        self.padding = _pair(padding)
+        if any(p > k // 2 for p, k in zip(self.padding, self.kernel_size, strict=True)):
+            # Larger padding would create windows with no real value in them.
+            raise ValueError(f"Padding {self.padding} exceeds half of kernel {self.kernel_size}")
 
     def forward(self, x: Tensor) -> Tensor:
         if x.ndim != 4:
             raise ValueError(f"Expected 4D input (N, C, H, W), got shape {x.shape}")
 
-        n, c, h, w = x.shape
-        kh, kw = self.kernel_size
-        sh, sw = self.stride
-        ph, pw = self.padding
+        windows = _windows(x.data, self.kernel_size, self.stride, self.padding, fill=-np.inf)
+        flat = windows.reshape(*windows.shape[:4], -1)
+        winners = flat.argmax(axis=-1)[..., np.newaxis]
 
-        if ph > 0 or pw > 0:
-            x_padded = np.pad(
-                x.data,
-                ((0, 0), (0, 0), (ph, ph), (pw, pw)),
-                mode="constant",
-                constant_values=-np.inf,
-            )
-        else:
-            x_padded = x.data
+        def backward(g: np.ndarray) -> None:
+            patches = np.zeros(flat.shape)
+            np.put_along_axis(patches, winners, g[..., np.newaxis], axis=-1)
+            x._accumulate(_fold(patches.reshape(windows.shape), x.shape, self.stride, self.padding))
 
-        h_pad, w_pad = x_padded.shape[2], x_padded.shape[3]
-        h_out = (h_pad - kh) // sh + 1
-        w_out = (w_pad - kw) // sw + 1
-
-        shape = (n, c, h_out, w_out, kh, kw)
-        strides = (
-            x_padded.strides[0],
-            x_padded.strides[1],
-            x_padded.strides[2] * sh,
-            x_padded.strides[3] * sw,
-            x_padded.strides[2],
-            x_padded.strides[3],
-        )
-        patches = np.lib.stride_tricks.as_strided(x_padded, shape=shape, strides=strides)
-        patches_flat = patches.reshape(n, c, h_out, w_out, kh * kw)
-
-        argmax = patches_flat.argmax(axis=-1)
-        out_data = patches_flat.max(axis=-1)
-
-        out = Tensor(
-            out_data,
-            requires_grad=x.requires_grad,
-            _prev=(x,) if x.requires_grad else (),
-            _op="MaxPool2d",
-        )
-
-        def _backward() -> None:
-            if out.grad is None or not x.requires_grad:
-                return
-
-            dx_pad = np.zeros_like(x_padded, dtype=np.float64)
-            for idx in range(kh * kw):
-                i = idx // kw
-                j = idx % kw
-                mask = (argmax == idx).astype(np.float64)
-                dx_pad[:, :, i : i + h_out * sh : sh, j : j + w_out * sw : sw] += (
-                    mask * out.grad
-                )
-
-            if ph > 0 or pw > 0:
-                h_slice = slice(ph, h_pad - ph) if ph > 0 else slice(None)
-                w_slice = slice(pw, w_pad - pw) if pw > 0 else slice(None)
-                x.grad += dx_pad[:, :, h_slice, w_slice]
-            else:
-                x.grad += dx_pad
-
-        out._backward = _backward
-        return out
+        out_data = np.take_along_axis(flat, winners, axis=-1)[..., 0]
+        return Tensor._from_op(out_data, (x,), "MaxPool2d", backward)
 
     def __repr__(self) -> str:
         return (
@@ -710,21 +530,13 @@ class Softmax(Module):
         exps = np.exp(shifted)
         probs = exps / np.sum(exps, axis=self.dim, keepdims=True)
 
-        out = Tensor(
-            probs,
-            requires_grad=x.requires_grad,
-            _prev=(x,) if x.requires_grad else (),
-            _op="Softmax",
-        )
+        def backward(g: np.ndarray) -> None:
+            x._accumulate(probs * (g - np.sum(g * probs, axis=self.dim, keepdims=True)))
 
-        def _backward() -> None:
-            if out.grad is None or not x.requires_grad:
-                return
-            dot = np.sum(out.grad * probs, axis=self.dim, keepdims=True)
-            x.grad += probs * (out.grad - dot)
+        return Tensor._from_op(probs, (x,), "Softmax", backward)
 
-        out._backward = _backward
-        return out
+    def __repr__(self) -> str:
+        return f"Softmax(dim={self.dim})"
 
 
 class Sequential(Module):
@@ -733,7 +545,10 @@ class Sequential(Module):
         if len(layers) == 1 and isinstance(layers[0], (list, tuple)):
             self.layers: list[Module] = list(layers[0])
         else:
-            self.layers = [layer for layer in layers if isinstance(layer, Module)]
+            self.layers = list(layers)
+        for layer in self.layers:
+            if not isinstance(layer, Module):
+                raise TypeError(f"Sequential expects Module instances, got {type(layer).__name__}")
 
     def forward(self, x: Tensor) -> Tensor:
         for layer in self.layers:

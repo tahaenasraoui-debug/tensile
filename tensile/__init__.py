@@ -1,4 +1,6 @@
 from tensile import data, nn, optim, utils
-from tensile.tensor import Tensor, unbroadcast
+from tensile.tensor import Tensor, no_grad, unbroadcast
 
-__all__ = ["Tensor", "unbroadcast", "nn", "optim", "data", "utils"]
+__version__ = "0.2.0"
+
+__all__ = ["Tensor", "no_grad", "unbroadcast", "nn", "optim", "data", "utils"]

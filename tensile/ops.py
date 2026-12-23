@@ -28,6 +28,14 @@ def matmul(a: Tensor, b: ArrayLike) -> Tensor:
     return a @ b
 
 
+def exp(x: Tensor) -> Tensor:
+    return x.exp()
+
+
+def log(x: Tensor) -> Tensor:
+    return x.log()
+
+
 def relu(x: Tensor) -> Tensor:
     return x.relu()
 
@@ -67,6 +75,8 @@ __all__ = [
     "mul",
     "div",
     "matmul",
+    "exp",
+    "log",
     "relu",
     "sigmoid",
     "tanh",

@@ -419,6 +419,8 @@ def test_ops_all_functions_forward_and_backward() -> None:
         "mul",
         "div",
         "matmul",
+        "exp",
+        "log",
         "relu",
         "sigmoid",
         "tanh",
